@@ -272,11 +272,12 @@ class Strategy:
                 need = max(0, TARGET_TRADES - self.filled_trades)
                 rem = RACE_LAST_ACTION_BAR - bar_idx
                 held_bars = bar_idx - self.first_entry_bar
-                if ((bar_idx <= RACE_LAST_ACTION_BAR and self.filled_trades < TARGET_TRADES and rem <= need + 1)
+                if ((bar_idx <= RACE_LAST_ACTION_BAR and self.filled_trades < TARGET_TRADES and rem <= need + 2)
                         or micro <= MICRO_SELL_TH_BPS
                         or held_bars >= MICRO_MAX_HOLD_BARS):
                     self.mode = "flat"
-                    return [{"side": "sell", "symbol": SYM, "qty": qty, "max_slippage_bps": 800}]
+                    n_sell = max(1, min(need if need > 0 else 1, pos_val // safe_slice)) if pos_val >= 2 * safe_slice else 1
+                    return self._sell_slices(state, qty, n_sell, 800)
                 return []
 
         # 4. Manage main dislocation position
@@ -346,19 +347,26 @@ class Strategy:
                 n_s = max(1, min(4, sp // safe_slice))
                 return self._buy_slices(state, sp, n_s, 300)
 
-        # 6. Flat: micro-lag guardrail builder (100% 20-trade compliance in 4h race)
+        # 6. Flat: micro-lag guardrail builder (100% 20-trade compliance in 4h race, resilient to up to 4 gap bars)
         if (qty == 0 and MICRO_START_BAR <= bar_idx <= RACE_LAST_ACTION_BAR
                 and self.filled_trades < TARGET_TRADES and state.cash >= self.min_notional):
             need = TARGET_TRADES - self.filled_trades
             rem = RACE_LAST_ACTION_BAR - bar_idx
-            if rem < need:
+            if rem == 0:
+                # Final actionable bar: fill remaining trade count directly
+                n_s = min(need, self.max_orders, state.cash // self.min_notional)
+                if n_s >= 1:
+                    self.mode = "micro_hold"
+                    self.first_entry_bar = bar_idx
+                    return self._buy_slices(state, n_s * self.min_notional, n_s, 1000)
+            if rem < need + 1:
                 pairs = (need + 1) // 2
                 n_s = min(pairs, 9, state.cash // self.min_notional)
                 if n_s >= 1:
                     self.mode = "micro_hold"
                     self.first_entry_bar = bar_idx
                     return self._buy_slices(state, n_s * self.min_notional, n_s, 800)
-            if rem <= need + 2 or micro >= MICRO_BUY_TH_BPS:
+            if rem <= need + 3 or micro >= MICRO_BUY_TH_BPS:
                 self.mode = "micro_hold"
                 self.first_entry_bar = bar_idx
                 return [{

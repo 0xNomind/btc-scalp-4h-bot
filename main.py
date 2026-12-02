@@ -217,6 +217,15 @@ class Strategy:
         safe_slice = self.min_notional + SELL_SLICE_BUFFER
         near_4h_end = 226 <= bar_idx <= 239
 
+        # State-sync invariant: recover automatically if a prior buy/sell was rejected (e.g. gap no_bar or max_slippage)
+        if self.mode == "flat" and qty > 0:
+            self.mode = "micro_hold" if pos_val <= safe_slice * 2 else "holding"
+            if self.peak_close <= 0.0:
+                self.peak_close = c
+        elif self.mode in ("holding", "exiting", "micro_hold") and qty == 0:
+            self.mode = "flat"
+            self.urgent_exit = False
+
         # 1. Continue multi-bar exit
         if self.mode == "exiting":
             if qty <= 0:
